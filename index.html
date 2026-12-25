@@ -1,0 +1,68 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'self';img-src blob: data:;style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'"><title>보고서</title><style>body{margin:0;font:16px/1.65 -apple-system,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;color:#1b1b1b;background:#fff;word-break:keep-all}.wait{max-width:640px;margin:0 auto;padding:28px 18px}
+dialog.big{border:0;padding:0;margin:0;width:100vw;height:100vh;max-width:none;max-height:none;background:#1b1b1b;overflow:auto;text-align:center;cursor:zoom-out}dialog.big img{max-width:100%;height:auto;display:inline-block;vertical-align:top}dialog.big::backdrop{background:#1b1b1b}</style></head><body><div class="wait" id="wait">보고서를 여는 중입니다.</div><script>
+(async()=>{
+ const wait=document.getElementById('wait'),say=text=>{wait.textContent=text;};
+ const ask=new URLSearchParams(location.hash.slice(1)),k=ask.get('k'),page=ask.get('p')||'index.html';
+ addEventListener('hashchange',()=>{const now=new URLSearchParams(location.hash.slice(1));if(now.get('k')!==k||(now.get('p')||'index.html')!==page)location.reload();});
+ if(!k)return say('이 보고서는 잠겨 있습니다. 받은 링크를 줄이지 말고 끝까지 그대로 열어 주세요.');
+ const utf=new TextEncoder(),sub=crypto.subtle;
+ try{
+  const part=async name=>sub.digest('SHA-256',utf.encode('report/'+name+'/'+k));
+  const open=await sub.importKey('raw',await part('enc'),'AES-GCM',false,['decrypt']),names=await sub.importKey('raw',await part('name'),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const read=async(path,fresh)=>{
+   const sign=new Uint8Array(await sub.sign('HMAC',names,utf.encode(path))),name=[...sign.slice(0,16)].map(b=>b.toString(16).padStart(2,'0')).join('');
+   const answer=await fetch('f/'+name,fresh?{cache:'no-cache'}:{});
+   if(!answer.ok)throw Error(answer.status===404?'missing':'net');
+   const data=new Uint8Array(await answer.arrayBuffer());
+   return sub.decrypt({name:'AES-GCM',iv:data.slice(0,12),additionalData:utf.encode(path)},open,data.slice(12));
+  };
+  const at=href=>{const url=new URL(href,'https://r/'+page);return url.origin==='https://r'?decodeURIComponent(url.pathname.slice(1)):'';};
+  const doc=new DOMParser().parseFromString(new TextDecoder().decode(await read(page,true)),'text/html');
+  for(const img of doc.querySelectorAll('img[src]')){
+   const path=at(img.getAttribute('src'));
+   if(!path)continue;
+   img.dataset.file=path;img.removeAttribute('loading');
+   img.setAttribute('src','data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+(img.getAttribute('width')||400)+'" height="'+(img.getAttribute('height')||300)+'"/>'));
+  }
+  for(const a of doc.querySelectorAll('a[href]')){
+   const href=a.getAttribute('href');
+   if(/^(https?:|mailto:)/.test(href))continue;
+   a.removeAttribute('target');
+   if(href[0]==='#'){a.dataset.spot=href.slice(1);continue;}
+   const path=at(href);
+   if(/\.html$/.test(path))a.setAttribute('href','#k='+k+'&p='+path);
+   else{a.dataset.view=path;a.setAttribute('href','#k='+k+'&p='+page);}
+  }
+  document.title=doc.title;
+  for(const style of doc.head.querySelectorAll('style'))document.head.append(document.adoptNode(style));
+  for(const {name,value} of [...doc.body.attributes])document.body.setAttribute(name,value);
+  document.body.replaceChildren(...[...doc.body.childNodes].map(node=>document.adoptNode(node)));
+  const urls=new Map(),picture=path=>{
+   if(!urls.has(path))urls.set(path,read(path).then(data=>URL.createObjectURL(new Blob([data],{type:/\.png$/.test(path)?'image/png':/\.webp$/.test(path)?'image/webp':/\.svg$/.test(path)?'image/svg+xml':'image/jpeg'}))));
+   return urls.get(path);
+  };
+  const near=new IntersectionObserver(rows=>{for(const row of rows)if(row.isIntersecting){near.unobserve(row.target);picture(row.target.dataset.file).then(url=>{row.target.src=url;},()=>{row.target.alt='그림을 불러오지 못했습니다. 새로 고침해 주세요.';});}},{rootMargin:'1500px'});
+  for(const img of document.querySelectorAll('img[data-file]'))near.observe(img);
+  document.addEventListener('click',async event=>{
+   const a=event.target.closest('a');
+   if(!a)return;
+   if(a.dataset.spot!==undefined){event.preventDefault();(document.getElementById(a.dataset.spot)||document.body).scrollIntoView({block:'start'});return;}
+   if(!a.dataset.view)return;
+   event.preventDefault();
+   const box=document.createElement('dialog'),img=document.createElement('img');
+   box.className='big';img.alt='크게 본 그림. 누르면 닫힙니다.';box.append(img);document.body.append(box);
+   box.addEventListener('click',()=>box.close());box.addEventListener('close',()=>box.remove());box.showModal();
+   img.src=await picture(a.dataset.view);
+  });
+  for(const old of document.body.querySelectorAll('script')){const run=document.createElement('script');run.textContent=old.textContent;old.replaceWith(run);}
+  // 목록에서 보고서로 갔다가 돌아오면 보던 자리에서 잇는다.
+  history.scrollRestoration='manual';
+  const spot='report-y:'+page;
+  scrollTo(0,Number(sessionStorage.getItem(spot))||0);
+  addEventListener('pagehide',()=>sessionStorage.setItem(spot,String(scrollY)));
+ }catch(error){
+  document.body.replaceChildren(wait);
+  say(error.message==='net'||error instanceof TypeError?'보고서를 불러오지 못했습니다. 인터넷 연결을 확인하고 새로 고침해 주세요.':error.message==='missing'?'이 링크로 열 수 있는 보고서가 없습니다. 받은 링크를 끝까지 그대로 열었는지 확인해 주세요.':'링크가 맞지 않아 열 수 없습니다. 받은 링크를 끝까지 그대로 열어 주세요.');
+ }
+})();
+</script></body></html>
